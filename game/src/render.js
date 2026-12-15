@@ -1,323 +1,227 @@
-// Rendering: the whole screen in pixels, for every screen the game has. Panels are drawn
-// with the same transform, so a marker's position is the same on both sides of a click.
-import { FIELD, FONT, LAYOUT, THEMES } from './config.js';
-import { drawScene, roundRect, clipPanel } from './draw.js';
+// Every screen and every clickable rectangle lives here, so the game and the painter agree.
+// The playfield is 1280x720 logical pixels; the canvas is scaled to the window by game.js.
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_HELP = 'help';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_RESULTS = 'results';
+import { LAYOUT, FONT, BUTTON } from './config.js';
+import { drawScene } from './draw.js';
 
-/** Hit rectangles in logical pixels; the game and the renderer share these. */
+export const SCREEN = { TITLE: 'title', HELP: 'help', PLAY: 'play', PAUSED: 'paused', RESULTS: 'results' };
+
+const PANELS = [
+  { x: LAYOUT.marginX, y: LAYOUT.panelTop, w: LAYOUT.panelW, h: LAYOUT.panelH },
+  { x: LAYOUT.marginX + LAYOUT.panelW + LAYOUT.gap, y: LAYOUT.panelTop, w: LAYOUT.panelW, h: LAYOUT.panelH },
+];
+
 export const HIT = {
-  play: { x: 540, y: 556, w: 200, h: 64 },
-  how: { x: 540, y: 476, w: 200, h: 52 },
-  close: { x: 540, y: 560, w: 200, h: 52 },
-  menu: { x: 1000, y: 72, w: 84, h: 34 },
-  restart: { x: 1092, y: 72, w: 84, h: 34 },
-  hint: { x: 1184, y: 72, w: 84, h: 34 },
-  resume: { x: 540, y: 420, w: 200, h: 56 },
-  restartPaused: { x: 540, y: 492, w: 200, h: 48 },
-  menuPaused: { x: 540, y: 552, w: 200, h: 44 },
-  again: { x: 540, y: 470, w: 200, h: 56 },
-  again2: { x: 540, y: 540, w: 200, h: 48 },
-  finalAgain: { x: 540, y: 560, w: 200, h: 56 },
-  finalMenu: { x: 540, y: 632, w: 200, h: 48 },
+  hint: BUTTON.hint,
+  restart: BUTTON.restart,
+  menu: BUTTON.menu,
+  play: BUTTON.play,
+  how: BUTTON.how,
+  again: BUTTON.again,
+  close: BUTTON.close,
+  resume: { x: 540, y: 520, w: 200, h: 62 },
+  menu2: { x: 540, y: 600, w: 200, h: 62 },
 };
-
-const PANEL_A = { x: LAYOUT.marginX, y: LAYOUT.panelTop, w: LAYOUT.panelW, h: LAYOUT.panelH };
-const PANEL_B = { x: LAYOUT.marginX + LAYOUT.panelW + LAYOUT.gap, y: LAYOUT.panelTop, w: LAYOUT.panelW, h: LAYOUT.panelH };
-
-/** The cover transform from scene pixels to panel pixels (scale + offset). */
-const SCALE = Math.max(PANEL_A.w / FIELD.width, PANEL_A.h / FIELD.height);
-const OFFSET_X = (PANEL_A.w - FIELD.width * SCALE) / 2;
-const OFFSET_Y = (PANEL_A.h - FIELD.height * SCALE) / 2;
-
-const toPanel = (sx, sy, panel) => ({ x: panel.x + sx * SCALE + OFFSET_X, y: panel.y + sy * SCALE + OFFSET_Y });
-
-const FONT_FAMILY = FONT.family;
-const text = (ctx, str, x, y, size, color, { weight = 'bold', align = 'left', baseline = 'alphabetic', family = FONT_FAMILY } = {}) => {
-  ctx.fillStyle = color;
-  ctx.font = `${weight} ${size}px ${family}`;
-  ctx.textAlign = align;
-  ctx.textBaseline = baseline;
-  ctx.fillText(str, x, y);
-};
-
-const round = (ctx, x, y, w, h, r) => roundRect(ctx, x, y, w, h, r);
-
-function drawPlay(ctx, state, t) {
-  const level = state.level;
-  const theme = THEMES[level.themeIndex];
-  const left = { x: PANEL_A.x + 6, y: PANEL_A.y + 6, w: PANEL_A.w - 12, h: PANEL_A.h - 12 };
-  const right = { x: PANEL_B.x + 6, y: PANEL_B.y + 6, w: PANEL_B.w - 12, h: PANEL_B.h - 12 };
-
-  // HUD plate
-  round(ctx, 16, 16, 1248, 104, 16);
-  ctx.fillStyle = 'rgba(255,255,255,0.07)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  text(ctx, theme.name, 40, 52, 26, '#f2f6ff');
-  text(ctx, `Level ${level.levelIndex + 1} of 3 · ${level.label}`, 40, 84, 18, 'rgba(220,232,250,0.78)', { weight: 'normal' });
-
-  const leftCount = level.count - state.found.size;
-  text(ctx, `Find ${level.count} · ${state.found.size} found`, 640, 56, 28, '#ffffff', { align: 'center' });
-  text(ctx, `${leftCount} difference${leftCount === 1 ? '' : 's'} left`, 640, 90, 18, 'rgba(220,232,250,0.8)', { align: 'center', weight: 'normal' });
-
-  const low = state.timeLeft <= 10;
-  const timerColor = low ? '#ff8f8f' : '#ffd97a';
-  text(ctx, formatTime(state.timeLeft), 1240, 58, 30, timerColor, { align: 'right' });
-  if (low) {
-    ctx.globalAlpha = 0.45 + 0.45 * Math.abs(Math.sin(t * 6));
-    text(ctx, 'time!', 1240, 90, 18, '#ff8f8f', { align: 'right' });
-    ctx.globalAlpha = 1;
-  }
-
-  // buttons
-  button(ctx, HIT.menu, 'Menu', 'rgba(255,255,255,0.10)', '#e8eefc');
-  button(ctx, HIT.restart, 'Restart', 'rgba(255,255,255,0.10)', '#e8eefc');
-  button(ctx, HIT.hint, 'Hint', 'rgba(255,214,120,0.18)', '#ffd97a');
-
-  // panels
-  drawPanel(ctx, level.base, level.themeIndex, left, 'Original', t);
-  drawPanel(ctx, level.target, level.themeIndex, right, 'Changed', t);
-
-  // markers on the differences found, at the item's place on each side
-  for (const id of state.found) {
-    const base = level.base.find((it) => it.id === id);
-    const target = level.target.find((it) => it.id === id);
-    if (!base && !target) continue;
-    const baseCenter = base ? centerOf(base) : null;
-    const targetCenter = target ? centerOf(target) : null;
-    if (baseCenter) {
-      const p = toPanel(baseCenter.x, baseCenter.y, PANEL_A);
-      ring(ctx, p.x, p.y, 26, '#7dffb0', t, 1);
-    }
-    if (targetCenter) {
-      const p = toPanel(targetCenter.x, targetCenter.y, PANEL_B);
-      ring(ctx, p.x, p.y, 26, '#7dffb0', t, 1);
-    }
-  }
-
-  // bottom strip: progress, instruction, misses
-  const barY = 580;
-  round(ctx, 24, barY, 1232, 18, 9);
-  ctx.fillStyle = 'rgba(255,255,255,0.10)';
-  ctx.fill();
-  const frac = level.count ? state.found.size / level.count : 0;
-  if (frac > 0) {
-    round(ctx, 24, barY, Math.max(18, 1232 * frac), 18, 9);
-    ctx.fillStyle = '#7dffb0';
-    ctx.fill();
-  }
-  text(ctx, `${state.found.size} of ${level.count} found`, 24, 634, 20, '#dfe8f7', { weight: 'normal' });
-  text(ctx, 'Click a difference in either picture', 1256, 634, 20, 'rgba(220,232,250,0.8)', { align: 'right', weight: 'normal' });
-  text(ctx, `Misses: ${state.misses}`, 24, 676, 18, 'rgba(220,232,250,0.65)', { weight: 'normal' });
-  text(ctx, 'A hint costs 10 seconds', 1256, 676, 18, 'rgba(220,232,250,0.65)', { align: 'right', weight: 'normal' });
-}
-
-function drawPanel(ctx, items, themeIndex, p, label, t) {
-  round(ctx, p.x, p.y, p.w, p.h, 14);
-  ctx.fillStyle = '#0b1424';
-  ctx.fill();
-  ctx.save();
-  roundRect(ctx, p.x, p.y, p.w, p.h, 14);
-  ctx.clip();
-  // cover the panel with the scene, top-left aligned, identical on both sides
-  ctx.translate(p.x, p.y);
-  ctx.scale(SCALE, SCALE);
-  ctx.translate(-OFFSET_X, -OFFSET_Y);
-  drawScene(ctx, items, themeIndex, t);
-  ctx.restore();
-  const chipW = 96;
-  round(ctx, p.x + p.w - chipW - 12, p.y + 12, chipW, 26, 13);
-  ctx.fillStyle = 'rgba(6,12,22,0.66)';
-  ctx.fill();
-  text(ctx, label, p.x + p.w - chipW / 2 - 12, p.y + 31, 15, 'rgba(240,246,255,0.92)', { align: 'center' });
-}
-
-function centerOf(it) {
-  return { x: it.x + it.w / 2, y: it.y + it.h / 2 };
-}
-
-function ring(ctx, x, y, r, color, t, alpha) {
-  const pulse = 1 + Math.sin(t * 5) * 0.08;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.arc(x, y, r * pulse, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(6,16,12,0.55)';
-  ctx.beginPath();
-  ctx.arc(x, y, r * pulse - 9, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(x, y, r * pulse - 9, 0, Math.PI * 2);
-  ctx.stroke();
-  // a check
-  ctx.beginPath();
-  ctx.moveTo(x - 9, y);
-  ctx.lineTo(x - 2, y + 8);
-  ctx.lineTo(x + 10, y - 9);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function button(ctx, b, label, fill, color) {
-  round(ctx, b.x, b.y, b.w, b.h, 10);
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  text(ctx, label, b.x + b.w / 2, b.y + b.h / 2 + 6, 19, color, { align: 'center' });
-}
-
-function drawTitle(ctx, state, t) {
-  const g = ctx.createLinearGradient(0, 0, 0, FIELD.height);
-  g.addColorStop(0, '#0b1020');
-  g.addColorStop(0.55, '#14203a');
-  g.addColorStop(1, '#0b1020');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-
-  // two thin rules where the two pictures will sit, as a hint at the game
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(300, 420);
-  ctx.lineTo(980, 420);
-  ctx.moveTo(640, 300);
-  ctx.lineTo(640, 540);
-  ctx.stroke();
-
-  text(ctx, 'Twin Banks', 640, 250, 76, '#ffffff', { align: 'center' });
-  text(ctx, 'Find the differences between two pictures of the same place', 640, 306, 24, 'rgba(220,232,250,0.9)', { align: 'center', weight: 'normal' });
-  text(ctx, 'Three levels · 21 differences to find', 640, 344, 20, 'rgba(220,232,250,0.72)', { align: 'center', weight: 'normal' });
-  text(ctx, 'Level 1 Riverside at Dusk    Level 2 Orchard in the Morning    Level 3 Harbor Evening', 640, 404, 17, 'rgba(200,216,240,0.66)', { align: 'center', weight: 'normal' });
-
-  if (state.best > 0) text(ctx, `Best score: ${state.best}`, 640, 396, 22, '#ffd97a', { align: 'center' });
-
-  button(ctx, HIT.play, 'Play', 'rgba(125,255,176,0.22)', '#b6ffcd');
-  button(ctx, HIT.how, 'How to play', 'rgba(255,255,255,0.10)', '#e8eefc');
-  text(ctx, 'Click or tap a difference in either picture', 640, 680, 18, 'rgba(220,232,250,0.6)', { align: 'center', weight: 'normal' });
-}
-
-function drawHelp(ctx) {
-  ctx.fillStyle = 'rgba(4,8,16,0.78)';
-  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-  round(ctx, 240, 110, 800, 520, 20);
-  ctx.fillStyle = '#121c30';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  text(ctx, 'How to play', 640, 186, 40, '#ffffff', { align: 'center' });
-  const lines = [
-    'The two pictures show the same place at the same moment.',
-    'One of them has a few differences: an object moved, a small',
-    'object missing, an extra one, or a colour changed.',
-    'Click or tap a difference in either picture to mark it.',
-    'Find them all before the timer runs out.',
-    'A hint costs 10 seconds and marks one difference for you.',
-    'Misses cost time too, so click only what you are sure of.',
-    '',
-    'Keys: H hint · R restart · Esc menu',
-  ];
-  let y = 262;
-  for (const line of lines) {
-    text(ctx, line, 640, y, 22, 'rgba(230,238,252,0.94)', { align: 'center', weight: 'normal' });
-    y += 40;
-  }
-  button(ctx, HIT.close, 'Got it', 'rgba(125,255,176,0.22)', '#b6ffcd');
-}
-
-function drawPaused(ctx, state, t) {
-  drawPlay(ctx, state, t);
-  ctx.fillStyle = 'rgba(4,8,16,0.66)';
-  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-  round(ctx, 390, 210, 500, 380, 20);
-  ctx.fillStyle = '#121c30';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.stroke();
-  text(ctx, 'Paused', 640, 300, 44, '#ffffff', { align: 'center' });
-  text(ctx, `${state.found.size} of ${state.level.count} found`, 640, 350, 22, 'rgba(230,238,252,0.9)', { align: 'center', weight: 'normal' });
-  button(ctx, HIT.resume, 'Resume', 'rgba(125,255,176,0.22)', '#b6ffcd');
-  button(ctx, HIT.restartPaused, 'Restart this level', 'rgba(255,255,255,0.10)', '#e8eefc');
-  button(ctx, HIT.menuPaused, 'Menu', 'rgba(255,255,255,0.10)', '#e8eefc');
-}
-
-function drawResults(ctx, state, t) {
-  drawPlay(ctx, state, t);
-  ctx.fillStyle = 'rgba(4,8,16,0.72)';
-  ctx.fillRect(0, 0, FIELD.width, FIELD.height);
-  const final = state.levelIndex >= 2 && state.result === 'cleared';
-  round(ctx, 340, 190, 600, 380, 20);
-  ctx.fillStyle = '#121c30';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.stroke();
-  text(ctx, final ? 'All three levels cleared' : state.result === 'cleared' ? 'Level cleared' : 'Out of time', 640, 270, 40, '#ffffff', { align: 'center' });
-  const rows = [
-    [`Found`, `${state.found.size} of ${state.level.count}`],
-    [`Time`, formatTime(state.elapsed ?? 0)],
-    [`Misses`, `${state.misses}`],
-    [`Best this level`, `${state.bestForLevel}`],
-  ];
-  let y = 330;
-  for (const [k, v] of rows) {
-    text(ctx, k, 440, y, 22, 'rgba(220,232,250,0.85)', { weight: 'normal' });
-    text(ctx, v, 840, y, 22, '#ffffff', { align: 'right' });
-    y += 44;
-  }
-  if (final) {
-    button(ctx, HIT.finalAgain, 'Play again', 'rgba(125,255,176,0.22)', '#b6ffcd');
-    button(ctx, HIT.finalMenu, 'Menu', 'rgba(255,255,255,0.10)', '#e8eefc');
-  } else {
-    button(ctx, HIT.again, 'Play again', 'rgba(125,255,176,0.22)', '#b6ffcd');
-    button(ctx, HIT.again2, 'Menu', 'rgba(255,255,255,0.10)', '#e8eefc');
-  }
-}
-
-export function draw(ctx, state, t) {
-  if (state.screen === SCREEN_TITLE) return drawTitle(ctx, state, t);
-  if (state.screen === SCREEN_HELP) return drawHelp(ctx);
-  if (state.screen === SCREEN_PLAY) return drawPlay(ctx, state, t);
-  if (state.screen === SCREEN_PAUSED) return drawPaused(ctx, state, t);
-  return drawResults(ctx, state, t);
-}
-
-export function hitTest(x, y) {
-  for (const [id, b] of Object.entries(HIT)) {
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return id;
-  }
-  return null;
-}
-
-export function panelAt(x, y) {
-  if (x >= PANEL_A.x && x <= PANEL_A.x + PANEL_A.w && y >= PANEL_A.y && y <= PANEL_A.y + PANEL_A.h) return 'left';
-  if (x >= PANEL_B.x && x <= PANEL_B.x + PANEL_B.w && y >= PANEL_B.y && y <= PANEL_B.y + PANEL_B.h) return 'right';
-  return null;
-}
-
-export function toScene(x, y, side) {
-  const panel = side === 'left' ? PANEL_A : PANEL_B;
-  return {
-    x: (x - panel.x - OFFSET_X) / SCALE,
-    y: (y - panel.y - OFFSET_Y) / SCALE,
-  };
-}
 
 export function formatTime(seconds) {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function panelAt(x, y) {
+  for (let i = 0; i < PANELS.length; i += 1) {
+    const p = PANELS[i];
+    if (x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) return i;
+  }
+  return -1;
+}
+
+/** Panel-local or logical coordinates to scene coordinates; null when not on a panel. */
+export function toScene(x, y) {
+  const panel = panelAt(x, y);
+  if (panel < 0) return null;
+  const p = PANELS[panel];
+  const scale = Math.min(LAYOUT.panelW / 1280, LAYOUT.panelH / 720);
+  const drawnW = 1280 * scale;
+  const drawnH = 720 * scale;
+  const offX = p.x + (LAYOUT.panelW - drawnW) / 2;
+  const offY = p.y + (LAYOUT.panelH - drawnH) / 2;
+  return { panel, sx: (x - offX) / scale, sy: (y - offY) / scale };
+}
+
+export function text(ctx, str, x, y, size, color, opts = {}) {
+  const { align = 'left', weight = 'bold', family = FONT.family } = opts;
+  ctx.font = `${weight} ${size}px ${family}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = opts.baseline ?? 'alphabetic';
+  ctx.fillText(str, x, y);
+  return ctx.measureText(str).width;
+}
+
+function plate(ctx, x, y, w, h, color, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha ?? 1;
+  ctx.fillStyle = color;
+  roundRect(ctx, x, y, w, h, 16);
+  ctx.fill();
+  ctx.restore();
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function button(ctx, rect, label, opts = {}) {
+  const { primary = false } = opts;
+  plate(ctx, rect.x, rect.y, rect.w, rect.h, primary ? '#2f7d6a' : '#1b2434', 0.96);
+  ctx.strokeStyle = primary ? '#7fe0b8' : '#3a4660';
+  ctx.lineWidth = 2;
+  roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 16);
+  ctx.stroke();
+  text(ctx, label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 8, 24, '#f2f6ff', { align: 'center' });
+}
+
+function drawHud(ctx, state) {
+  plate(ctx, 0, 0, 1280, LAYOUT.hudHeight, '#0b1220', 0.92);
+  text(ctx, state.levelLabel, 24, 52, FONT.hud, '#dbe6ff');
+  text(ctx, `Found ${state.found.size} of ${state.count}`, 24, 88, FONT.small, '#9fb2d0');
+  text(ctx, `Time ${formatTime(state.timeLeft)}`, 1256, 52, FONT.hud, '#ffd27a', { align: 'right' });
+  text(ctx, `Misses ${state.misses}`, 1256, 88, FONT.small, '#9fb2d0', { align: 'right' });
+  button(ctx, HIT.menu, 'Menu', {});
+  button(ctx, HIT.restart, 'Restart', {});
+  button(ctx, HIT.hint, 'Hint', {});
+}
+
+function drawPanel(ctx, state, index, t) {
+  const p = PANELS[index];
+  const scale = Math.min(LAYOUT.panelW / 1280, LAYOUT.panelH / 720);
+  const drawnW = 1280 * scale;
+  const drawnH = 720 * scale;
+  const offX = p.x + (LAYOUT.panelW - drawnW) / 2;
+  const offY = p.y + (LAYOUT.panelH - drawnH) / 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(p.x, p.y, p.w, p.h);
+  ctx.clip();
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(p.x, p.y, p.w, p.h);
+  ctx.translate(offX, offY);
+  ctx.scale(scale, scale);
+  drawScene(ctx, index === 0 ? state.base : state.target, state.themeIndex, t);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  for (const edit of state.edits) {
+    if (!state.found.has(edit.id)) continue;
+    for (const hit of edit.hits) {
+      const hx = offX + hit.x * scale;
+      const hy = offY + hit.y * scale;
+      const hr = hit.r * scale;
+      ctx.strokeStyle = 'rgba(120,255,190,0.95)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(120,255,190,0.25)';
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(hx, hy, hr + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(140,170,220,0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
+}
+
+function drawPlay(ctx, state, t) {
+  drawHud(ctx, state);
+  drawPanel(ctx, state, 0, t);
+  drawPanel(ctx, state, 1, t);
+
+  const barY = 580;
+  plate(ctx, 24, barY, 1232, 18, '#1b2434', 1);
+  const frac = state.count ? state.found.size / state.count : 0;
+  plate(ctx, 24, barY, Math.round(1232 * frac), 18, '#3fae8a', 1);
+
+  text(ctx, `${state.found.size} of ${state.count} found`, 24, 640, FONT.body, '#dbe6ff');
+  text(ctx, 'Click a difference in either picture', 1256, 640, FONT.body, '#9fb2d0', { align: 'right' });
+  text(ctx, `Misses: ${state.misses}`, 24, 684, FONT.small, '#9fb2d0');
+  text(ctx, 'A hint costs 10 seconds', 1256, 684, FONT.small, '#9fb2d0', { align: 'right' });
+}
+
+function drawTitle(ctx, state) {
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, 1280, 720);
+  const sky = ctx.createLinearGradient(0, 0, 0, 720);
+  sky.addColorStop(0, 'rgba(12,24,44,0.95)');
+  sky.addColorStop(1, 'rgba(6,9,16,0.98)');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 1280, 720);
+
+  text(ctx, 'Twin Banks', 640, 250, FONT.title, '#f2f6ff', { align: 'center' });
+  text(ctx, 'Find the differences between the two pictures.', 640, 310, 24, '#9fb2d0', { align: 'center', weight: 'normal' });
+  text(ctx, 'Three levels · 21 differences to find', 640, 350, 20, '#9fb2d0', { align: 'center', weight: 'normal' });
+  text(ctx, 'Level 1 Riverside at Dusk    Level 2 Orchard in the Morning    Level 3 Harbor Evening', 640, 404, 17, '#8fa3c0', { align: 'center', weight: 'normal' });
+
+  button(ctx, HIT.how, 'How to play', {});
+  button(ctx, HIT.play, 'Play', { primary: true });
+
+  if (state.best > 0) text(ctx, `Best score ${state.best}`, 640, 690, 18, '#ffd27a', { align: 'center' });
+}
+
+function drawHelp(ctx) {
+  ctx.fillStyle = 'rgba(4,8,16,0.88)';
+  ctx.fillRect(0, 0, 1280, 720);
+  plate(ctx, 240, 120, 800, 480, '#121a2b', 0.98);
+  text(ctx, 'How to play', 640, 190, 40, '#f2f6ff', { align: 'center' });
+  text(ctx, 'Two pictures show the same scene. Some things have moved, been removed, been added, or changed colour.', 640, 250, 22, '#dbe6ff', { align: 'center', weight: 'normal' });
+  text(ctx, 'Click a difference in either picture to mark it found.', 640, 300, 22, '#dbe6ff', { align: 'center', weight: 'normal' });
+  text(ctx, 'Find them all before the timer runs out.', 640, 344, 22, '#dbe6ff', { align: 'center', weight: 'normal' });
+  text(ctx, 'A wrong click costs time, and so does a hint.', 640, 388, 22, '#dbe6ff', { align: 'center', weight: 'normal' });
+  text(ctx, 'You can pause with the Menu button and restart anytime.', 640, 432, 22, '#dbe6ff', { align: 'center', weight: 'normal' });
+  button(ctx, HIT.close, 'Back', {});
+}
+
+function drawPaused(ctx, state) {
+  ctx.fillStyle = 'rgba(4,8,16,0.75)';
+  ctx.fillRect(0, 0, 1280, 720);
+  plate(ctx, 340, 200, 600, 340, '#121a2b', 0.98);
+  text(ctx, 'Paused', 640, 290, 40, '#f2f6ff', { align: 'center' });
+  text(ctx, `${state.levelLabel} · ${state.found.size} of ${state.count} found`, 640, 344, 22, '#9fb2d0', { align: 'center', weight: 'normal' });
+  button(ctx, HIT.resume, 'Resume', { primary: true });
+  button(ctx, HIT.menu2, 'Menu', {});
+}
+
+function drawResults(ctx, state) {
+  ctx.fillStyle = 'rgba(4,8,16,0.8)';
+  ctx.fillRect(0, 0, 1280, 720);
+  plate(ctx, 300, 140, 680, 460, '#121a2b', 0.98);
+  const cleared = state.result === 'cleared';
+  text(ctx, cleared ? 'Cleared' : "Out of time", 640, 230, 44, cleared ? '#7fe0b8' : '#ff9a8a', { align: 'center' });
+  text(ctx, state.levelLabel, 640, 286, 24, '#9fb2d0', { align: 'center', weight: 'normal' });
+  text(ctx, `${state.found.size} of ${state.count} found`, 640, 340, 26, '#dbe6ff', { align: 'center' });
+  text(ctx, `Misses: ${state.misses}`, 640, 382, 22, '#9fb2d0', { align: 'center', weight: 'normal' });
+  text(ctx, `Score: ${state.score}`, 640, 428, 28, '#ffd27a', { align: 'center' });
+  text(ctx, `Best: ${state.best}`, 640, 468, 22, '#9fb2d0', { align: 'center', weight: 'normal' });
+  button(ctx, HIT.again, 'Play again', { primary: true });
+  button(ctx, HIT.menu2, 'Menu', {});
+}
+
+export function draw(ctx, state, t) {
+  if (state.screen === SCREEN.TITLE) return drawTitle(ctx, state);
+  if (state.screen === SCREEN.HELP) return drawHelp(ctx);
+  if (state.screen === SCREEN.PAUSED) return drawPaused(ctx, state);
+  if (state.screen === SCREEN.RESULTS) return drawResults(ctx, state);
+  return drawPlay(ctx, state, t);
 }
