@@ -1,0 +1,6 @@
+[
+  { "name": "1-title.jpg", "query": "?shot=title&seed=7" },
+  { "name": "2-play.jpg", "query": "?shot=play&level=1&found=9,5,1&time=52&misses=1&seed=7" },
+  { "name": "3-play-detail.jpg", "query": "?shot=play&level=1&found=13,20,1,9,6&time=41&misses=2&seed=11" },
+  { "name": "4-results.jpg", "query": "?shot=results&level=2&found=10,15,13,12,20,1,14,2,6&time=3&elapsed=87&result=cleared&best=12000&seed=7" }
+]
